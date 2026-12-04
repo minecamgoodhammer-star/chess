@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14171c">
+<title>Chess Analyzer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="logo">♞</span> Chess Analyzer</div>
+  <div id="thinking" class="thinking hidden" role="status" aria-live="polite">
+    <span class="spinner"></span><span id="thinkingText">Thinking…</span>
+  </div>
+  <div id="conn" class="badge warn" role="status"><span class="dot"></span><span id="connText">Connecting…</span></div>
+</header>
+
+<main class="layout">
+
+  <!-- ============================ left column ============================ -->
+  <div class="left">
+
+    <section id="boardSticky" class="board-sticky">
+      <div class="board-row">
+        <div id="evalbar" class="evalbar" title="Evaluation (White at the bottom)"><div id="evalFill" class="evalfill"></div></div>
+        <div id="boardWrap" class="board-wrap">
+          <div id="board" class="board" aria-label="Chess board"></div>
+          <svg id="arrows" class="arrows" viewBox="0 0 8 8" aria-hidden="true"></svg>
+          <div id="promo" class="promo hidden"></div>
+        </div>
+      </div>
+      <div class="summary">
+        <div id="sumEval" class="sum-eval">–</div>
+        <div class="sum-meta">
+          <div id="sumBest" class="sum-best">Best: –</div>
+          <div id="sumState" class="sum-state"></div>
+        </div>
+      </div>
+      <div id="statusLine" class="status-line"></div>
+    </section>
+
+    <section id="toolbar" class="toolbar">
+      <button id="btnUndo" class="btn" title="Undo last change">↶ Undo</button>
+      <button id="btnFlip" class="btn" title="Flip the board">⇅ Flip</button>
+      <button id="btnReset" class="btn" title="Start position">⟲ Reset</button>
+      <button id="btnBest" class="btn accent" title="Play the engine's top move">▶ Best move</button>
+    </section>
+
+    <section id="editorPanel" class="panel hidden">
+      <h2>Board editor</h2>
+      <p class="hint">Tap a piece below, then tap squares to place it — or drag it onto the board. Drag a piece off the board to delete it.</p>
+      <div id="tray" class="tray"></div>
+      <div class="ed-grid">
+        <div>
+          <div class="lbl">Side to move</div>
+          <label class="radio"><input type="radio" name="edTurn" value="w" checked> White</label>
+          <label class="radio"><input type="radio" name="edTurn" value="b"> Black</label>
+        </div>
+        <div>
+          <div class="lbl">Castling rights</div>
+          <label class="check"><input type="checkbox" id="edK"> White O-O</label>
+          <label class="check"><input type="checkbox" id="edQ"> White O-O-O</label>
+          <label class="check"><input type="checkbox" id="edk"> Black O-O</label>
+          <label class="check"><input type="checkbox" id="edq"> Black O-O-O</label>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button id="edApply" class="btn accent">Apply &amp; analyze</button>
+        <button id="edStart" class="btn">Start position</button>
+        <button id="edClear" class="btn">Clear board</button>
+        <button id="edCancel" class="btn">Cancel</button>
+      </div>
+    </section>
+
+    <section id="historyPanel" class="panel">
+      <h2>Moves</h2>
+      <div id="moveList" class="movelist"><span class="muted">No moves yet.</span></div>
+    </section>
+  </div>
+
+  <!-- ============================ right column =========================== -->
+  <div class="right">
+
+    <section id="analysisPanel" class="panel">
+      <h2>Engine analysis</h2>
+      <div id="stats" class="stats muted">–</div>
+      <div id="lines" class="lines"></div>
+    </section>
+
+    <section id="controlsPanel" class="panel">
+      <h2>Controls</h2>
+      <div class="field">
+        <div class="lbl">Move mode</div>
+        <div class="seg" id="modeSeg">
+          <button data-mode="play" class="active">Play (legal moves)</button>
+          <button data-mode="free">Free move</button>
+        </div>
+      </div>
+      <div class="field" id="turnField">
+        <label class="lbl" for="turnMode">Side to move after a free move</label>
+        <select id="turnMode">
+          <option value="auto">Automatic (opposite of the piece moved)</option>
+          <option value="w">White to move</option>
+          <option value="b">Black to move</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="lbl" for="arrowFilter">Show engine arrows</label>
+        <select id="arrowFilter">
+          <option value="both">For both sides</option>
+          <option value="w">Only when White is to move</option>
+          <option value="b">Only when Black is to move</option>
+        </select>
+      </div>
+      <div class="field" id="mpvField">
+        <label class="lbl" for="mpv">Variations (MultiPV)</label>
+        <select id="mpv"></select>
+      </div>
+      <div class="field" id="mpvNone"><span class="muted">This engine reports no MultiPV support, so only one line is shown.</span></div>
+      <div class="field">
+        <label class="lbl" for="limitMode">Thinking limit</label>
+        <div class="row">
+          <select id="limitMode">
+            <option value="infinite">Infinite (keep deepening)</option>
+            <option value="time">Seconds per position</option>
+            <option value="depth">Depth</option>
+            <option value="nodes">Nodes</option>
+          </select>
+          <input id="limitValue" type="number" inputmode="decimal" min="1" step="1" value="5" class="hidden">
+        </div>
+      </div>
+      <div class="btn-row">
+        <button id="btnAnalysis" class="btn">Analysis: on</button>
+      </div>
+    </section>
+
+    <details id="positionPanel" class="panel" open>
+      <summary><h2>Position</h2></summary>
+      <div class="row">
+        <input id="fenInput" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="FEN">
+      </div>
+      <div class="btn-row">
+        <button id="btnLoadFen" class="btn accent">Load FEN</button>
+        <button id="btnCopyFen" class="btn">Copy FEN</button>
+        <button id="btnEditor" class="btn">Board editor…</button>
+      </div>
+    </details>
+
+    <details id="enginePanel" class="panel" open>
+      <summary><h2>Engines</h2></summary>
+      <div class="field">
+        <label class="lbl" for="engineSelect">Active engine</label>
+        <select id="engineSelect"></select>
+      </div>
+      <ul id="engineList" class="englist"></ul>
+      <div class="btn-row">
+        <button id="btnReload" class="btn">↻ Reload engines</button>
+      </div>
+      <p id="engineHint" class="hint"></p>
+    </details>
+
+    <details id="optionsPanel" class="panel" open>
+      <summary><h2>Engine options</h2></summary>
+      <div id="optionsBody"><span class="muted">Select an engine.</span></div>
+      <div class="btn-row"><button id="btnResetOpts" class="btn">Reset options to defaults</button></div>
+    </details>
+  </div>
+</main>
+
+<div id="toasts" class="toasts" aria-live="assertive"></div>
+<script src="/app.js"></script>
+</body>
+</html>

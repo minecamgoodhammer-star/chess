@@ -1,0 +1,10 @@
+{
+  "engine_dirs": [],
+  "scan_root": false,
+  "default_engine": "FakeFish",
+  "engines": [
+    {"name": "FakeFish", "command": ["{python}", "fake_uci_engine.py"], "cwd": "."},
+    {"name": "Ghost", "path": "does-not-exist*.exe"},
+    {"name": "NotUci", "command": ["{python}", "-c", "import time; time.sleep(60)"]}
+  ]
+}

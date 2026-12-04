@@ -1,0 +1,23 @@
+{
+  "_comment": "Engine configuration. Everything here is optional - any .exe dropped into 'engines/' (or this folder) is found automatically.",
+
+  "engine_dirs": ["engines"],
+  "scan_root": true,
+  "ignore": [],
+  "default_engine": "Patricia",
+
+  "engines": [
+    {
+      "name": "Patricia",
+      "path": "patricia.exe",
+      "path_env": "PATRICIA_PATH",
+      "options": {}
+    },
+    {
+      "name": "Reckless",
+      "path": "reckless.exe",
+      "path_env": "RECKLESS_PATH",
+      "options": {}
+    }
+  ]
+}
