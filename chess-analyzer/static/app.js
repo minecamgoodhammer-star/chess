@@ -38,6 +38,48 @@ function toFen(p) {
   }
   return `${rows.join('/')} ${p.turn} ${p.castling || '-'} ${p.ep || '-'} ${p.half} ${p.full}`;
 }
+// Apply a UCI move to a position locally, so a player's own move can be drawn
+// the instant the piece is dropped — before the server round-trip returns. The
+// server response stays authoritative and overwrites this once it arrives.
+function applyUci(pos, uci) {
+  const p = clone(pos);
+  const from = sqIdx(uci.slice(0, 2));
+  const to = sqIdx(uci.slice(2, 4));
+  const promo = uci.length >= 5 ? uci[4] : null;
+  const piece = p.pieces[from];
+  const white = isWhite(piece);
+  const isPawn = piece.toUpperCase() === 'P';
+  const dst = pos.pieces[to];                                  // occupant before moving
+  const enPassant = isPawn && (from & 7) !== (to & 7) && !dst;  // diagonal onto empty square
+
+  if (enPassant) p.pieces[(from & ~7) + (to & 7)] = null;       // remove captured pawn
+  p.pieces[to] = promo ? (white ? promo.toUpperCase() : promo.toLowerCase()) : piece;
+  p.pieces[from] = null;
+
+  if (piece.toUpperCase() === 'K' && Math.abs((from & 7) - (to & 7)) === 2) { // castling
+    const rank = from & ~7;
+    if ((to & 7) === 6) { p.pieces[rank + 5] = p.pieces[rank + 7]; p.pieces[rank + 7] = null; }
+    else { p.pieces[rank + 3] = p.pieces[rank + 0]; p.pieces[rank + 0] = null; }
+  }
+
+  let cr = (p.castling || '-').split('').filter(c => c !== '-'); // update castling rights
+  const dropRight = sq => {
+    if (sq === 0) cr = cr.filter(c => c !== 'Q');
+    if (sq === 7) cr = cr.filter(c => c !== 'K');
+    if (sq === 56) cr = cr.filter(c => c !== 'q');
+    if (sq === 63) cr = cr.filter(c => c !== 'k');
+  };
+  if (piece.toUpperCase() === 'K') cr = cr.filter(c => c !== 'K' && c !== 'k');
+  if (piece.toUpperCase() === 'R') dropRight(from);
+  dropRight(to);                                                // a rook taken on its home square
+  p.castling = cr.length ? cr.join('') : '-';
+
+  p.ep = (isPawn && Math.abs((from >> 3) - (to >> 3)) === 2) ? sqName((from + to) >> 1) : '-';
+  p.half = (!!dst || enPassant || isPawn) ? 0 : p.half + 1;
+  if (!white) p.full += 1;
+  p.turn = white ? 'b' : 'w';
+  return p;
+}
 
 // ------------------------------------------------------------------ state
 const PREF_KEY = 'chess-analyzer-prefs-v1';
@@ -450,14 +492,25 @@ function afterPositionChange() {
 async function doPlayMove(uci) {
   if (S.busy) return;
   S.busy = true;
+  const pre = clone(S.pos);                                  // to revert if the server rejects
+  const from = sqIdx(uci.slice(0, 2)), to = sqIdx(uci.slice(2, 4));
+  // Draw the move right now so the dragged piece lands the instant it is
+  // released — no waiting on the round-trip, even while the engine streams.
+  S.pos = applyUci(S.pos, uci);
+  S.selected = null;
+  S.lastMove = [from, to];
+  renderBoard();
   try {
-    const r = await api('/api/move', { fen: toFen(S.pos), uci });
-    if (!r.ok) { if (!r.network) toast(r.error || 'Illegal move.', 'warn'); return; }
+    const r = await api('/api/move', { fen: toFen(pre), uci });
+    if (!r.ok) {
+      if (!r.network) toast(r.error || 'Illegal move.', 'warn');
+      S.pos = pre; S.lastMove = null; renderBoard(); return;  // snap back
+    }
     S.editGen++;
     pushUndo();
     applyInfo(r);
     S.moves.push({ san: r.san, uci: r.uci, fen: r.fen });
-    S.lastMove = [sqIdx(uci.slice(0, 2)), sqIdx(uci.slice(2, 4))];
+    S.lastMove = [from, to];
     commit();
     afterPositionChange();
   } finally {
@@ -657,13 +710,16 @@ function renderAnalysis() {
   Arrows.set(targets);
 }
 
-// ------------------------------------------------------------------ animated arrows
+// ------------------------------------------------------------------ arrows (instant — no tween / no slide)
+// The arrow is snapped straight to the engine's current best move on every
+// update. We deliberately do NOT animate between positions: when the engine
+// changes its mind many times per second the arrow should just appear at the
+// latest target, never slide from the old one. (Live updates are preserved —
+// set() still runs on every analysis frame — only the motion is gone.)
 const Arrows = (() => {
   const svg = $('#arrows');
   const NS = 'http://www.w3.org/2000/svg';
   const items = new Map();
-  const DUR = 280;
-  let raf = 0;
   const STYLE = [
     { c: '#22c55e', o: 0.88, w: 0.2 }, { c: '#3b82f6', o: 0.75, w: 0.16 },
     { c: '#f59e0b', o: 0.68, w: 0.14 }, { c: '#a78bfa', o: 0.58, w: 0.12 },
@@ -689,27 +745,13 @@ const Arrows = (() => {
     it.el.setAttribute('points', poly(it.cur));
     it.el.setAttribute('fill-opacity', Math.max(0, it.cur.op).toFixed(3));
   }
-  function frame(now) {
-    raf = 0;
-    let active = false;
-    for (const [k, it] of items) {
-      const p = Math.min(1, (now - it.t0) / DUR), e = 1 - Math.pow(1 - p, 3);
-      for (const key of KEYS) it.cur[key] = it.from[key] + (it.to[key] - it.from[key]) * e;
-      draw(it);
-      if (p < 1) active = true;
-      else if (it.removing) { it.el.remove(); items.delete(k); }
-    }
-    if (active) raf = requestAnimationFrame(frame);
-  }
-  const kick = () => { if (!raf) raf = requestAnimationFrame(frame); };
 
   return {
+    // Snap every arrow straight to its target, instantly. Called on each
+    // analysis update, so the arrow tracks the engine live without tweening.
     set(targets) {
-      const now = performance.now();
       for (const [k, it] of items) {
-        if (!targets.has(k) && !it.removing) {
-          it.removing = true; it.from = { ...it.cur }; it.to = { ...it.cur, op: 0 }; it.t0 = now;
-        }
+        if (!targets.has(k)) { it.el.remove(); items.delete(k); }
       }
       for (const [k, t] of targets) {
         const [x1, y1] = center(t.from), [x2, y2] = center(t.to);
@@ -719,15 +761,16 @@ const Arrows = (() => {
         if (!it) {
           const el = document.createElementNS(NS, 'polygon');
           svg.appendChild(el);
-          it = { el, cur: { ...goal, op: 0 }, from: null, to: goal, t0: now, removing: false };
-          it.from = { ...it.cur };
+          it = { el, cur: { ...goal } };
           items.set(k, it);
-        } else if (it.removing || !same(it.to, goal)) {
-          it.removing = false; it.from = { ...it.cur }; it.to = goal; it.t0 = now;
+        } else if (same(it.cur, goal)) {
+          continue; // already at this exact target — nothing to redraw
+        } else {
+          it.cur = { ...goal };
         }
         it.el.setAttribute('fill', st.c);
+        draw(it);
       }
-      kick();
     },
     clear() {
       for (const it of items.values()) it.el.remove();
